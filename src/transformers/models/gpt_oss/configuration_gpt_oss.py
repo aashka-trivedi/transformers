@@ -77,6 +77,7 @@ class GptOssConfig(PreTrainedConfig):
         output_router_logits: Optional[bool] = False,
         use_cache: Optional[bool] = True,
         layer_types: Optional[list[str]] = None,
+        use_bidirectional_attention=False,
         **kwargs,
     ):
         self.vocab_size = vocab_size
@@ -112,6 +113,10 @@ class GptOssConfig(PreTrainedConfig):
         # Try to set `rope_scaling` if available, otherwise use `rope_parameters`
         rope_scaling = kwargs.pop("rope_scaling", None)
         self.rope_parameters = rope_scaling or rope_parameters
+        self.use_bidirectional_attention = use_bidirectional_attention
+        # copied from configuration_gemma3
+        if use_bidirectional_attention:
+            self.sliding_window = (self.sliding_window // 2) + 1  # due to fa we set exclusive bounds
 
         # Validate the correctness of rotary position embeddings parameters
         rope_theta = kwargs.get("rope_theta", 150000.0)

@@ -311,7 +311,7 @@ class GptOssAttention(nn.Module):
         self.num_key_value_groups = config.num_attention_heads // config.num_key_value_heads
         self.scaling = self.head_dim**-0.5
         self.attention_dropout = config.attention_dropout
-        self.is_causal = True
+        self.is_causal = not self.config.use_bidirectional_attention
         self.q_proj = nn.Linear(
             config.hidden_size, config.num_attention_heads * self.head_dim, bias=config.attention_bias
         )
@@ -465,6 +465,19 @@ class GptOssPreTrainedModel(PreTrainedModel):
             module.weight.data.normal_(mean=0.0, std=std)
             module.bias.data.normal_(mean=0.0, std=std)
 
+## copied from modelling_gemma3
+def _bidirectional_window_overlay(sliding_window: int) -> Callable[[int, int, int, int], bool]:
+    """
+    Enables a bidirectional mask within the sliding window.
+    """
+
+    def inner_mask(batch_idx: int, head_idx: int, q_idx: int, kv_idx: int) -> bool:
+        """A token can attend to any other token if their absolute distance is within
+        the (exclusive) sliding window size (distance < sliding_window)."""
+        return abs(q_idx - kv_idx) < sliding_window
+
+    return inner_mask
+
 
 @auto_docstring
 class GptOssModel(GptOssPreTrainedModel):
@@ -525,9 +538,17 @@ class GptOssModel(GptOssPreTrainedModel):
                 "cache_position": cache_position,
                 "past_key_values": past_key_values,
             }
+            sliding_mask_kwargs = mask_kwargs.copy()
+
+            # copied from modelling_gemma3
+            if self.config.use_bidirectional_attention:
+                ## create causal mask will apply an "or" on attention_mask and the or_mask_function output
+                mask_kwargs["or_mask_function"] = lambda *args: torch.tensor(True, dtype=torch.bool)
+                sliding_mask_kwargs["or_mask_function"] = _bidirectional_window_overlay(self.config.sliding_window)
+
             causal_mask_mapping = {
                 "full_attention": create_causal_mask(**mask_kwargs),
-                "sliding_attention": create_sliding_window_causal_mask(**mask_kwargs),
+                "sliding_attention": create_sliding_window_causal_mask(**sliding_mask_kwargs),
             }
 
         hidden_states = inputs_embeds
